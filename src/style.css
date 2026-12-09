@@ -1,0 +1,284 @@
+:root {
+  color-scheme: dark;
+  --panel-bg: rgba(11, 18, 30, 0.78);
+  --panel-border: rgba(120, 175, 225, 0.24);
+  --panel-text: #e6f0fa;
+  --panel-muted: #93abc4;
+  --accent: #38bdf8;
+  --accent-hover: #0ea5e9;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#cesiumContainer {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #040810;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+/* 隐藏 Cesium 右下角冗长版权栏折叠占位 */
+.cesium-widget-credits {
+  opacity: 0.6;
+  font-size: 10px !important;
+}
+
+.ocean-panel {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  width: 316px;
+  max-height: calc(100vh - 28px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  color: var(--panel-text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  z-index: 1000;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.ocean-panel.collapsed .ocean-panel-body {
+  display: none;
+}
+
+.ocean-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(120, 175, 225, 0.16);
+  user-select: none;
+}
+
+.ocean-panel-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ocean-panel-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f0f7ff;
+}
+
+.ocean-panel-title span {
+  font-size: 11px;
+  color: var(--panel-muted);
+}
+
+.ocean-toggle-btn {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: var(--accent);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.ocean-toggle-btn:hover {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+.ocean-panel-body {
+  padding: 10px 14px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ocean-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(6, 12, 22, 0.55);
+  border: 1px solid rgba(120, 175, 225, 0.12);
+}
+
+.ocean-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ocean-stat-label {
+  font-size: 10px;
+  color: var(--panel-muted);
+}
+
+.ocean-stat-value {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #7dd3fc;
+}
+
+.ocean-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ocean-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--panel-muted);
+  letter-spacing: 0.4px;
+}
+
+.ocean-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ocean-btn {
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(120, 175, 225, 0.22);
+  background: rgba(25, 42, 68, 0.55);
+  color: var(--panel-text);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+}
+
+.ocean-btn:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.2);
+}
+
+.ocean-btn.primary {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+}
+
+.ocean-control-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ocean-control-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ocean-control-header span:last-child {
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+
+.ocean-control-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ocean-checkbox-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.ocean-checkbox-row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ocean-color-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ocean-color-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(6, 12, 22, 0.48);
+  border: 1px solid rgba(120, 175, 225, 0.14);
+}
+
+.ocean-color-item input[type='color'] {
+  width: 26px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ocean-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 9px;
+  background: rgba(6, 12, 22, 0.65);
+  border: 1px solid rgba(120, 175, 225, 0.14);
+}
+
+.ocean-tab-btn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--panel-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ocean-tab-btn:hover {
+  color: var(--panel-text);
+}
+
+.ocean-tab-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+
+.ocean-tab-pane {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ocean-tab-pane.active {
+  display: flex;
+}
+
+.ocean-btn.active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: var(--accent);
+  color: #e0f2fe;
+}
