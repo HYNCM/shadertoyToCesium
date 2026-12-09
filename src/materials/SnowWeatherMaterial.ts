@@ -42,6 +42,8 @@ export interface SnowWeatherOptions {
   snowColor: string;
   /** 寒雾色调（十六进制颜色） */
   fogColor: string;
+  /** 层数质量缩放系数（0.35 ~ 1.0，默认 0.8，平衡视觉与全屏负载） */
+  qualityScale: number;
 }
 
 /** 默认中雪环境天气配置 */
@@ -61,6 +63,7 @@ export const DEFAULT_SNOW_WEATHER_OPTIONS: SnowWeatherOptions = {
   fadeEndAltitude: 22000,
   snowColor: '#f4f9ff',
   fogColor: '#bfd0e2',
+  qualityScale: 0.8,
 };
 
 /** 一键天气预设配置表 */
@@ -225,6 +228,7 @@ export class SnowWeatherController {
         u_fogDensity: () => this.options.fogDensity,
         u_coldTint: () => this.options.coldTint,
         u_altitudeFade: () => this.currentAltitudeFade,
+        u_qualityScale: () => this.options.qualityScale,
         u_cameraOffset: () => this.cameraOffset,
         u_snowColor: () => this.snowColorScratch,
         u_fogColor: () => this.fogColorScratch,
@@ -278,28 +282,33 @@ export class SnowWeatherController {
   private bindPreRender(): void {
     const onPreRender = () => {
       if (!this.options.enabled) {
+        this.stage.enabled = false;
         return;
       }
 
-      this.currentTime = (performance.now() - this.startTimestamp) * 0.001;
-
-      // 将相机航向角/俯仰角映射为雪花视差偏移（等效原版 iMouse 水平视差控制）
       const camera = this.viewer.camera;
-      this.cameraOffset.x = (camera.heading / Math.PI) * 1.6;
-      this.cameraOffset.y = (camera.pitch / Math.PI) * 0.8;
-
-      // 根据相机海拔计算高空自动淡出系数
       if (!this.options.autoAltitudeFade) {
         this.currentAltitudeFade = 1.0;
+      } else {
+        const alt = Math.max(0, camera.positionCartographic.height);
+        const start = this.options.fadeStartAltitude;
+        const end = Math.max(start + 1, this.options.fadeEndAltitude);
+        const t = Cesium.Math.clamp((alt - start) / (end - start), 0.0, 1.0);
+        this.currentAltitudeFade = 1.0 - t * t * (3.0 - 2.0 * t);
+      }
+
+      // 高空完全淡出时直接关闭 PostProcessStage，彻底省去全屏后处理与 FBO 拷贝
+      if (this.currentAltitudeFade <= 0.001) {
+        this.stage.enabled = false;
         return;
       }
 
-      const alt = Math.max(0, camera.positionCartographic.height);
-      const start = this.options.fadeStartAltitude;
-      const end = Math.max(start + 1, this.options.fadeEndAltitude);
-      const t = Cesium.Math.clamp((alt - start) / (end - start), 0.0, 1.0);
-      // Smoothstep 平滑淡出曲线
-      this.currentAltitudeFade = 1.0 - t * t * (3.0 - 2.0 * t);
+      this.stage.enabled = true;
+      this.currentTime = (performance.now() - this.startTimestamp) * 0.001;
+
+      // 将相机航向角/俯仰角映射为雪花视差偏移
+      this.cameraOffset.x = (camera.heading / Math.PI) * 1.6;
+      this.cameraOffset.y = (camera.pitch / Math.PI) * 0.8;
     };
 
     this.removePreRenderListener = this.viewer.scene.preRender.addEventListener(onPreRender);

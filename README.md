@@ -23,7 +23,8 @@ src/materials/
 ├── oceanWaterShader.ts       # MdXyzX 大面积水域 GLSL
 ├── OceanWaterMaterial.ts     # createOceanWater / createOceanWaterMaterial
 ├── snowWeatherShader.ts      # 4lfcz4 环境降雪 GLSL
-└── SnowWeatherMaterial.ts    # createSnowWeather / createSnowMaterial
+├── SnowWeatherMaterial.ts    # createSnowWeather / createSnowMaterial
+└── performance.ts            # applyPerformanceProfile / attachVisibilityThrottle 性能与节能管理
 ```
 
 ---
@@ -112,7 +113,28 @@ const snow = createSnowWeather(viewer, {
 
 ---
 
-## 四、本地运行演示项目
+## 四、性能优化与设备负载控制 (`applyPerformanceProfile`)
+
+项目内全部 4 套材质均做了针对性 GPU/CPU 减负（单遍解析海洋法线、烟花包围圆早退 + 距离自动剔除、降雪高空自动停用 Pass、无人机无 `sqrt` 光晕）。在外部项目中可直接调用一键性能档位与后台休眠：
+
+```ts
+import { applyPerformanceProfile, attachVisibilityThrottle } from './materials';
+
+// 一键切换 'high'（高画质）| 'balanced'（1.0x 均衡推荐）| 'eco'（省电低载）
+applyPerformanceProfile(viewer, 'balanced', {
+  waters: [water.controller],
+  fireworks: [fw],
+  snow: snow.controller,
+  droneSwarms: [swarm],
+});
+
+// 页面切入后台不可见时自动暂停渲染，避免设备发热耗电
+attachVisibilityThrottle(viewer);
+```
+
+---
+
+## 五、本地运行演示项目
 
 ```bash
 npm install

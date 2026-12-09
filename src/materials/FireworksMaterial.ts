@@ -36,6 +36,10 @@ export interface FireworksOptions {
   aspect: number;
   /** 是否启用原版材质自带的水面折射倒影 */
   waterReflection: boolean;
+  /** 粒子采样质量缩放（0.35 ~ 1.0，默认 0.85，低功耗设备可调低以显著提帧） */
+  qualityScale: number;
+  /** 最大可见渲染距离（米，超出后自动跳过更新与渲染，默认 25000） */
+  maxVisibleDistance: number;
 }
 
 /** 烟花默认参数（盛大庆典） */
@@ -52,6 +56,8 @@ export const DEFAULT_FIREWORKS_OPTIONS: FireworksOptions = {
   seed: 1.0,
   aspect: 1.6,
   waterReflection: false,
+  qualityScale: 0.85,
+  maxVisibleDistance: 25000,
 };
 
 /** 烟花预设配置表 */
@@ -139,6 +145,7 @@ export function registerFireworksMaterial(): void {
         u_seed: DEFAULT_FIREWORKS_OPTIONS.seed,
         u_aspect: DEFAULT_FIREWORKS_OPTIONS.aspect,
         u_waterReflection: DEFAULT_FIREWORKS_OPTIONS.waterReflection ? 1.0 : 0.0,
+        u_qualityScale: DEFAULT_FIREWORKS_OPTIONS.qualityScale,
       },
       source: FIREWORKS_SHADER_SOURCE,
     },
@@ -221,6 +228,7 @@ export class FireworksController {
     uniforms.u_seed = this.options.seed;
     uniforms.u_aspect = this.options.aspect;
     uniforms.u_waterReflection = this.options.waterReflection ? 1.0 : 0.0;
+    uniforms.u_qualityScale = this.options.qualityScale;
   }
 }
 
@@ -432,11 +440,23 @@ export function createFireworks(
   const camLocalScratch = new Cesium.Cartesian3();
   const rotZScratch = new Cesium.Matrix3();
   let lastYaw = 0;
+  let userVisible = show ?? true;
 
   const updateModelMatrix = () => {
-    if (!primitive.show) {
+    if (!userVisible) {
+      primitive.show = false;
       return;
     }
+
+    // 超出最大可见视距自动剔除，避免高空俯瞰空耗片元循环
+    const maxDist = controller.getOptions().maxVisibleDistance;
+    const camDist = Cesium.Cartesian3.distance(viewer.camera.positionWC, origin);
+    if (camDist > maxDist) {
+      primitive.show = false;
+      return;
+    }
+
+    primitive.show = true;
     if (!useBillboard) {
       Cesium.Matrix4.clone(enuMatrix, primitive.modelMatrix);
       return;
@@ -462,7 +482,10 @@ export function createFireworks(
     material: controller.material,
     controller,
     position: origin,
-    update: (next) => controller.updateOptions(next),
+    update: (next) => {
+      controller.updateOptions(next);
+      updateModelMatrix();
+    },
     setPreset: (presetKey) => controller.applyPreset(presetKey),
     setPosition: (nextPos) => {
       const nextCartesian = resolveFireworksPosition(nextPos);
@@ -473,10 +496,8 @@ export function createFireworks(
     },
     setVisible: (visible) => {
       if (!isDestroyed) {
-        primitive.show = visible;
-        if (visible) {
-          updateModelMatrix();
-        }
+        userVisible = visible;
+        updateModelMatrix();
       }
     },
     getOptions: () => controller.getOptions(),

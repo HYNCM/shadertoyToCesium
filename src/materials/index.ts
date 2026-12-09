@@ -91,3 +91,14 @@ export type {
   TextFormationOptions,
   ImageFormationOptions,
 } from './droneFormationSampler';
+
+export {
+  PERFORMANCE_PRESETS,
+  applyPerformanceProfile,
+  attachVisibilityThrottle,
+} from './performance';
+export type {
+  PerformanceProfile,
+  PerformancePresetConfig,
+  PerformanceTargets,
+} from './performance';

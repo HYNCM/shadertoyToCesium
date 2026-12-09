@@ -1,9 +1,9 @@
 /**
  * 基于 Shadertoy MdXyzX ("Very fast procedural ocean" by afl_ext) 移植的 Cesium 大面积水域 GLSL 着色器
- * 针对大面积水域（几十至上百公里级）做了以下关键改造：
- * 1. 采用 RTE（Relative-To-Eye）双精度减法坐标映射至局部 ENU 米制平面，彻底消除大尺度单精度坐标抖动与 UV 拉伸；
- * 2. 结合像素足迹 (aaPixelSize) 的高频倍频平滑衰减与动态迭代 LOD，避免远景摩尔纹与高空帧率下降；
- * 3. 保留 MdXyzX 核心指数正弦波、水平拖拽尖峰、大气散射反射、太阳高光、菲涅尔与 ACES 色调映射。
+ * 性能优化：
+ * 1. 单遍解析梯度法线：利用 wavedx 导数直接累加空间梯度，消除 2/3 重复波浪循环；
+ * 2. 黄金角矩阵递推方向 (WAVE_ROT)：消除每层循环的 sin/cos 方向计算；
+ * 3. RTE 双精度相对坐标 + 像素足迹抗锯齿 + 动态最大倍频数 u_maxOctaves。
  */
 export const OCEAN_WATER_SHADER_SOURCE = /* glsl */ `
 uniform float u_time;
@@ -17,6 +17,7 @@ uniform float u_sunSpecularIntensity;
 uniform float u_exposure;
 uniform float u_alpha;
 uniform float u_useSceneSun;
+uniform float u_maxOctaves;
 uniform vec4 u_deepColor;
 uniform vec4 u_shallowColor;
 uniform vec3 u_cameraOffsetFromCenter;
@@ -25,7 +26,9 @@ uniform vec3 u_northAxis;
 uniform vec3 u_upAxis;
 uniform vec3 u_customSunDirTS;
 
-const int MAX_WAVE_OCTAVES = 28;
+const int MAX_WAVE_OCTAVES = 20;
+// 黄金角 (2.39996323 rad) 2D 旋转矩阵，免去每层 sin/cos 计算
+const mat2 WAVE_ROT = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
 
 // 兼容 GLSL 100/300 的 3x3 矩阵转置辅助函数
 mat3 transposeMat3(mat3 m) {
@@ -36,7 +39,7 @@ mat3 transposeMat3(mat3 m) {
   );
 }
 
-// 计算单层波浪高度与导数（移植自 MdXyzX）
+// 计算单层波浪高度与负导数（移植自 MdXyzX）
 vec2 wavedx(vec2 position, vec2 direction, float frequency, float timeshift) {
   float x = dot(direction, position) * frequency + timeshift;
   float wave = exp(sin(x) - 1.0);
@@ -44,77 +47,93 @@ vec2 wavedx(vec2 position, vec2 direction, float frequency, float timeshift) {
   return vec2(wave, -dx);
 }
 
-// 多倍频波浪叠加（基于像素足迹平滑过滤亚像素高频波，避免硬切跳变）
-float getwaves(vec2 position, int maxIterations, float time, float dragMult, float aaPixelSize) {
-  float iter = 0.0;
+// 单遍解析计算多倍频波浪高度与切空间法线（性能比 3 点有限差分提升约 3 倍）
+vec3 computeOceanWaveAnalytical(
+  vec2 position,
+  float time,
+  float dragMult,
+  float aaPixelSize,
+  float heightScale,
+  int maxOctaves,
+  out float centerHeight
+) {
+  vec2 dir = vec2(0.0, 1.0);
   float frequency = 1.0;
   float timeMultiplier = 2.0;
   float weight = 1.0;
   float sumOfValues = 0.0;
   float sumOfWeights = 0.0;
+  vec2 sumGrad = vec2(0.0);
 
   for (int i = 0; i < MAX_WAVE_OCTAVES; i++) {
-    if (i >= maxIterations) {
+    if (i >= maxOctaves) {
       break;
     }
 
-    // 根据像素足迹平滑衰减亚像素高频波，消除远景摩尔纹
-    float aaFade = 1.0 - smoothstep(0.18, 0.92, aaPixelSize * frequency);
-    if (aaFade < 0.002) {
+    // 根据像素足迹平滑衰减亚像素高频波，消除远景摩尔纹并提前退出
+    float aaFade = 1.0 - smoothstep(0.18, 0.90, aaPixelSize * frequency);
+    if (aaFade < 0.004) {
       break;
     }
 
-    vec2 dir = vec2(sin(iter), cos(iter));
     vec2 res = wavedx(position, dir, frequency, time * timeMultiplier);
-
-    // 沿波浪导数方向进行水平拖拽，形成尖锐波峰与宽阔波谷
-    position += dir * res.y * weight * dragMult * aaFade;
-
     float effectiveWeight = weight * aaFade;
+
+    // 水平拖拽形成尖锐波峰与宽阔波谷
+    position += dir * res.y * effectiveWeight * dragMult;
+
     sumOfValues += res.x * effectiveWeight;
     sumOfWeights += effectiveWeight;
+    // 解析空间梯度：d(wave)/dP = dir * (-res.y * frequency)
+    sumGrad += dir * (-res.y * frequency * effectiveWeight);
 
-    weight = mix(weight, 0.0, 0.2);
+    weight *= 0.8;
     frequency *= 1.18;
     timeMultiplier *= 1.07;
-    iter += 1232.399963;
+    dir = WAVE_ROT * dir;
   }
 
-  return sumOfValues / max(sumOfWeights, 0.0001);
+  float invW = 1.0 / max(sumOfWeights, 0.0001);
+  centerHeight = sumOfValues * invW;
+  vec2 grad = sumGrad * (invW * heightScale);
+  return normalize(vec3(-grad.x, -grad.y, 1.0));
 }
 
-// 廉价物理大气散射近似（移植自 MdXyzX，输入为 Y-up 方向向量）
+// 廉价物理大气散射近似（精简死代码与 pow 调用）
 vec3 extra_cheap_atmosphere(vec3 raydir, vec3 sundir) {
   sundir.y = max(sundir.y, -0.07);
-  float special_trick = 1.0 / (raydir.y * 1.0 + 0.1);
+  float special_trick = 1.0 / (raydir.y + 0.1);
   float special_trick2 = 1.0 / (sundir.y * 11.0 + 1.0);
-  float raysundt = pow(abs(dot(sundir, raydir)), 2.0);
-  float sundt = pow(max(0.0, dot(sundir, raydir)), 8.0);
-  float mymie = sundt * special_trick * 0.2;
+  float rdot = dot(sundir, raydir);
+  float raysundt = rdot * rdot;
   vec3 suncolor = mix(vec3(1.0), max(vec3(0.0), vec3(1.0) - vec3(5.5, 13.0, 22.4) / 22.4), special_trick2);
-  vec3 bluesky = vec3(5.5, 13.0, 22.4) / 22.4 * suncolor;
-  vec3 bluesky2 = max(vec3(0.0), bluesky - vec3(5.5, 13.0, 22.4) * 0.002 * (special_trick + -6.0 * sundir.y * sundir.y));
+  vec3 bluesky = (vec3(5.5, 13.0, 22.4) / 22.4) * suncolor;
+  vec3 bluesky2 = max(vec3(0.0), bluesky - vec3(5.5, 13.0, 22.4) * 0.002 * (special_trick - 6.0 * sundir.y * sundir.y));
   bluesky2 *= special_trick * (0.24 + raysundt * 0.24);
-  return bluesky2 * (1.0 + 1.0 * pow(1.0 - raydir.y, 3.0));
+  float oneMinusY = 1.0 - raydir.y;
+  return bluesky2 * (1.0 + oneMinusY * oneMinusY * oneMinusY);
 }
 
-// 计算大气背景反射颜色（输入为切空间 Z-up 向量，内部转为 Y-up）
+// 计算大气背景反射颜色（输入为切空间 Z-up 向量）
 vec3 getAtmosphere(vec3 dirTS, vec3 sunDirTS) {
   vec3 raydir = vec3(dirTS.x, max(dirTS.z, 0.001), dirTS.y);
   vec3 sundir = normalize(vec3(sunDirTS.x, sunDirTS.z, sunDirTS.y));
   return extra_cheap_atmosphere(raydir, sundir) * 0.5;
 }
 
-// 计算太阳耀斑与圆盘高光（移植自 MdXyzX）
+// 计算太阳耀斑与圆盘高光
 vec3 getSun(vec3 dirTS, vec3 sunDirTS) {
   float sunCos = max(0.0, dot(dirTS, sunDirTS));
   float sunDisc = pow(sunCos, 720.0) * 210.0;
-  float sunHalo = pow(sunCos, 64.0) * 1.6;
+  float c2 = sunCos * sunCos;
+  float c4 = c2 * c2;
+  float c16 = c4 * c4 * c4 * c4;
+  float sunHalo = (c16 * c16 * c16 * c16) * 1.6;
   vec3 sunTint = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.96, 0.88), clamp(sunDirTS.z * 2.5, 0.0, 1.0));
   return sunTint * (sunDisc + sunHalo);
 }
 
-// ACES Filmic 色调映射（移植自 MdXyzX）
+// ACES Filmic 色调映射
 vec3 aces_tonemap(vec3 color) {
   mat3 m1 = mat3(
     0.59719, 0.07600, 0.02840,
@@ -132,56 +151,33 @@ vec3 aces_tonemap(vec3 color) {
   return clamp(m2 * (a / b), 0.0, 1.0);
 }
 
-// 通过 3 点有限差分计算切空间波浪法线，并输出中心波浪高度
-vec3 computeWaveNormalAndHeight(
-  vec2 wavePos,
-  float eps,
-  int maxIterations,
-  float time,
-  float dragMult,
-  float aaPixelSize,
-  float heightScale,
-  out float centerHeight
-) {
-  float h0 = getwaves(wavePos, maxIterations, time, dragMult, aaPixelSize);
-  float hx = getwaves(wavePos + vec2(eps, 0.0), maxIterations, time, dragMult, aaPixelSize);
-  float hy = getwaves(wavePos + vec2(0.0, eps), maxIterations, time, dragMult, aaPixelSize);
-
-  centerHeight = h0;
-  float scale = heightScale / max(eps, 0.001);
-  vec3 tangentX = normalize(vec3(1.0, 0.0, (hx - h0) * scale));
-  vec3 tangentY = normalize(vec3(0.0, 1.0, (hy - h0) * scale));
-  return normalize(cross(tangentX, tangentY));
-}
-
 czm_material czm_getMaterial(czm_materialInput materialInput) {
   czm_material material = czm_getDefaultMaterial(materialInput);
 
-  // 1. 计算片元相对于水域参考中心的米制平面坐标（全海域无拉伸、无抖动）
+  // 1. 计算片元相对于水域参考中心的米制平面坐标
   vec3 fragOffsetFromCamWC = czm_inverseViewRotation * (-materialInput.positionToEyeEC);
   vec3 relPosWC = u_cameraOffsetFromCenter + fragOffsetFromCamWC;
   vec2 worldPosMeters = vec2(dot(relPosWC, u_eastAxis), dot(relPosWC, u_northAxis));
   vec2 wavePos = worldPosMeters * u_waveScale;
 
-  // 2. 依据视角距离计算连续衰减与像素足迹（无硬切分界线）
+  // 2. 依据视角距离计算连续衰减与像素足迹
   float dist = length(materialInput.positionToEyeEC);
   float detailFade = 1.0 - smoothstep(350.0, 7500.0, dist);
-  float eps = max(0.04, dist * u_waveScale * 0.00085);
   float aaPixelSize = dist * u_waveScale * 0.00055;
   float animTime = u_time * u_waveSpeed;
 
-  // 3. 计算波浪法线与高度；远距离平滑过渡至平静水面，消除周期条纹与高空开销
-  float waveHeightNorm = 0.5;
+  // 3. 单遍解析计算法线与波高；远距离完全跳过循环直出平静水面
+  float waveHeightNorm = 0.42;
   vec3 normalTS = vec3(0.0, 0.0, 1.0);
   if (detailFade > 0.005) {
-    vec3 waveNormal = computeWaveNormalAndHeight(
+    int maxOctaves = int(clamp(u_maxOctaves, 4.0, float(MAX_WAVE_OCTAVES)));
+    vec3 waveNormal = computeOceanWaveAnalytical(
       wavePos,
-      eps,
-      26,
       animTime,
       u_dragMult,
       aaPixelSize,
-      u_waveHeight * u_waveScale * 1.4,
+      u_waveHeight * u_waveScale * 1.65,
+      maxOctaves,
       waveHeightNorm
     );
     normalTS = normalize(mix(vec3(0.0, 0.0, 1.0), waveNormal, detailFade));
@@ -198,9 +194,11 @@ czm_material czm_getMaterial(czm_materialInput materialInput) {
     sunDirTS = normalize(eyeToTangent * normalize(czm_sunDirectionEC));
   }
 
-  // 5. 菲涅尔反射 + 大气散射 + 太阳波光 + 水体次表面散射
+  // 5. Schlick 菲涅尔反射（乘法替代 pow(5)）+ 大气散射 + 太阳波光
   float ndotv = clamp(dot(normalTS, viewDirTS), 0.0, 1.0);
-  float fresnel = (0.04 + (1.0 - 0.04) * pow(1.0 - ndotv, 5.0)) * u_fresnelScale;
+  float oneMinusNdotV = 1.0 - ndotv;
+  float om2 = oneMinusNdotV * oneMinusNdotV;
+  float fresnel = (0.04 + 0.96 * (om2 * om2 * oneMinusNdotV)) * u_fresnelScale;
   fresnel = clamp(fresnel, 0.0, 1.0);
 
   vec3 reflectDirTS = reflect(-viewDirTS, normalTS);
@@ -210,21 +208,20 @@ czm_material czm_getMaterial(czm_materialInput materialInput) {
   vec3 sunReflect = getSun(reflectDirTS, sunDirTS) * u_sunSpecularIntensity;
   vec3 reflection = skyReflect + sunReflect;
 
-  // 浅水次表面散射项：受波峰高度和太阳高度调制
+  // 浅水次表面散射项
   float sunHeightFactor = 0.25 + 0.75 * clamp(sunDirTS.z + 0.15, 0.0, 1.0);
   vec3 scattering = mix(u_deepColor.rgb, u_shallowColor.rgb, clamp(waveHeightNorm, 0.0, 1.0)) * sunHeightFactor;
 
-  // 波峰处微弱泡沫/浪花提亮（仅在近景生效）
+  // 近景波峰微弱泡沫提亮
   float crestMask = smoothstep(0.76, 0.96, waveHeightNorm) * (1.0 - smoothstep(800.0, 6000.0, dist));
   vec3 foamColor = vec3(0.85, 0.92, 0.97) * sunHeightFactor * 0.35;
 
   vec3 hdrColor = mix(scattering, reflection, fresnel) + foamColor * crestMask;
 
-  // 6. ACES 色调映射与显示空间伽马编码
+  // 6. ACES 色调映射与伽马编码
   vec3 tonemapped = aces_tonemap(hdrColor * u_exposure);
   vec3 finalColor = pow(tonemapped, vec3(1.0 / 2.2));
 
-  // 使用 emission 直接输出完整海洋光影，避免 Cesium 默认 Phong 模型二次破坏色调
   material.emission = finalColor;
   material.diffuse = vec3(0.0);
   material.specular = 0.0;

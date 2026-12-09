@@ -18,6 +18,9 @@ import {
   DroneFormationName,
   DroneSwarmInstance,
   DroneSwarmOptions,
+  PERFORMANCE_PRESETS,
+  PerformancePresetConfig,
+  PerformanceProfile,
 } from '../materials';
 
 /** 视角预设配置 */
@@ -39,6 +42,8 @@ export interface ControlPanelExtra {
   fireworks: FireworksInstance[];
   initialNightMode: boolean;
   onToggleNightMode: (enabled: boolean) => void;
+  initialPerformanceProfile: PerformanceProfile;
+  onChangePerformanceProfile: (profile: PerformanceProfile) => PerformancePresetConfig;
 }
 
 interface GenericSliderConfig<K extends string> {
@@ -287,6 +292,14 @@ export function createControlPanel(
       </div>
 
       <div class="ocean-section">
+        <div class="ocean-perf-header">
+          <div class="ocean-section-title">设备性能模式</div>
+          <span class="ocean-perf-scale" data-role="perf-scale">1.00x</span>
+        </div>
+        <div class="ocean-perf-row" data-role="perf-list"></div>
+      </div>
+
+      <div class="ocean-section">
         <div class="ocean-section-title">场景视角切换</div>
         <div class="ocean-btn-grid" data-role="preset-list"></div>
       </div>
@@ -461,7 +474,35 @@ export function createControlPanel(
   const toggleBtn = panel.querySelector<HTMLButtonElement>('[data-role="toggle"]')!;
   const fpsEl = panel.querySelector<HTMLSpanElement>('[data-role="fps"]')!;
   const altEl = panel.querySelector<HTMLSpanElement>('[data-role="alt"]')!;
+  const perfScaleEl = panel.querySelector<HTMLSpanElement>('[data-role="perf-scale"]')!;
+  const perfListEl = panel.querySelector<HTMLDivElement>('[data-role="perf-list"]')!;
   const presetListEl = panel.querySelector<HTMLDivElement>('[data-role="preset-list"]')!;
+
+  // 性能档位切换栏
+  const perfBtns = new Map<PerformanceProfile, HTMLButtonElement>();
+  const syncPerfUi = (activeProfile: PerformanceProfile, resScale: number) => {
+    perfScaleEl.textContent = `${resScale.toFixed(2)}x`;
+    perfBtns.forEach((btn, key) => {
+      btn.classList.toggle('active', key === activeProfile);
+    });
+  };
+
+  (['high', 'balanced', 'eco'] as PerformanceProfile[]).forEach((profileKey) => {
+    const def = PERFORMANCE_PRESETS[profileKey];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ocean-btn';
+    btn.textContent = def.label;
+    btn.title = def.description;
+    btn.dataset.perfProfile = profileKey;
+    btn.addEventListener('click', () => {
+      const applied = extra.onChangePerformanceProfile(profileKey);
+      syncPerfUi(profileKey, applied.resolutionScale);
+    });
+    perfListEl.appendChild(btn);
+    perfBtns.set(profileKey, btn);
+  });
+  syncPerfUi(extra.initialPerformanceProfile, viewer.resolutionScale);
 
   // 标签页切换
   const tabBtns = panel.querySelectorAll<HTMLButtonElement>('.ocean-tab-btn');

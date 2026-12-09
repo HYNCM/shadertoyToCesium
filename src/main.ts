@@ -2,12 +2,15 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './style.css';
 import {
+  applyPerformanceProfile,
+  attachVisibilityThrottle,
   createDroneSwarm,
   createFireworks,
   createOceanWater,
   createSnowWeather,
   createTextFormation,
   DEFAULT_OCEAN_WATER_OPTIONS,
+  PerformanceProfile,
 } from './materials';
 import { EAST_CHINA_SEA_PRESET, TAIHU_LAKE_PRESET } from './utils/waterGeometry';
 import { CameraPreset, createControlPanel, flyToCameraPreset } from './ui/controlPanel';
@@ -165,8 +168,17 @@ function initApp(): void {
     }
   };
 
-  // 默认开启夜空氛围以突出无人机蜂群与海上烟花效果
+  // 默认开启夜空氛围与均衡性能档位（1.0x 分辨率 + 解析法线优化），并启用后台标签页自动降频
   applyNightAtmosphere(true);
+  const perfTargets = {
+    waters: [eastChinaSea.controller, taihuLake.controller],
+    fireworks: [ecsFireworkLeft, ecsFireworkRight, taihuFirework],
+    snow: snowWeather.controller,
+    droneSwarms: [droneSwarm],
+  };
+  const initialPerformanceProfile: PerformanceProfile = 'balanced';
+  applyPerformanceProfile(viewer, initialPerformanceProfile, perfTargets);
+  attachVisibilityThrottle(viewer);
 
   const presets: CameraPreset[] = [
     {
@@ -220,6 +232,9 @@ function initApp(): void {
         fireworks: [ecsFireworkLeft, ecsFireworkRight, taihuFirework],
         initialNightMode: true,
         onToggleNightMode: applyNightAtmosphere,
+        initialPerformanceProfile,
+        onChangePerformanceProfile: (profile) =>
+          applyPerformanceProfile(viewer, profile, perfTargets),
       },
     );
   }

@@ -36,6 +36,8 @@ export interface OceanWaterOptions {
   sunElevation: number;
   /** 自定义太阳方位角（度，0=正北，90=正东，180=正南） */
   sunAzimuth: number;
+  /** 最大波浪叠加倍频数（4 ~ 20，默认 14，均衡性能与画质） */
+  maxOctaves: number;
 }
 
 /** 适用于大面积海域与湖泊的默认材质参数 */
@@ -54,6 +56,7 @@ export const DEFAULT_OCEAN_WATER_OPTIONS: Omit<OceanWaterOptions, 'centerPositio
   useSceneSun: false,
   sunElevation: 20,
   sunAzimuth: 215,
+  maxOctaves: 14,
 };
 
 let isMaterialRegistered = false;
@@ -135,6 +138,7 @@ export function registerOceanWaterMaterial(): void {
         u_exposure: DEFAULT_OCEAN_WATER_OPTIONS.exposure,
         u_alpha: DEFAULT_OCEAN_WATER_OPTIONS.alpha,
         u_useSceneSun: DEFAULT_OCEAN_WATER_OPTIONS.useSceneSun ? 1.0 : 0.0,
+        u_maxOctaves: DEFAULT_OCEAN_WATER_OPTIONS.maxOctaves,
         u_deepColor: Cesium.Color.fromCssColorString(DEFAULT_OCEAN_WATER_OPTIONS.deepColor),
         u_shallowColor: Cesium.Color.fromCssColorString(DEFAULT_OCEAN_WATER_OPTIONS.shallowColor),
         u_cameraOffsetFromCenter: new Cesium.Cartesian3(0.0, 0.0, 0.0),
@@ -261,6 +265,7 @@ export class OceanWaterController {
     uniforms.u_exposure = this.options.exposure;
     uniforms.u_alpha = this.options.alpha;
     uniforms.u_useSceneSun = this.options.useSceneSun ? 1.0 : 0.0;
+    uniforms.u_maxOctaves = this.options.maxOctaves;
 
     Cesium.Color.fromCssColorString(this.options.deepColor, uniforms.u_deepColor);
     Cesium.Color.fromCssColorString(this.options.shallowColor, uniforms.u_shallowColor);

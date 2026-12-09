@@ -308,3 +308,21 @@ body,
 .ocean-hidden-file {
   display: none;
 }
+
+.ocean-perf-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.ocean-perf-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ocean-perf-scale {
+  font-size: 11px;
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
