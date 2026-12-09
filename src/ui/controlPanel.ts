@@ -3,14 +3,17 @@ import {
   DEFAULT_OCEAN_WATER_OPTIONS,
   OceanWaterController,
   OceanWaterOptions,
-} from '../materials/OceanWaterMaterial';
-import {
   DEFAULT_SNOW_WEATHER_OPTIONS,
   SNOW_WEATHER_PRESETS,
   SnowWeatherController,
   SnowWeatherOptions,
   SnowWeatherPresetKey,
-} from '../materials/SnowWeatherMaterial';
+  DEFAULT_FIREWORKS_OPTIONS,
+  FIREWORKS_PRESETS,
+  FireworksInstance,
+  FireworksOptions,
+  FireworksPresetKey,
+} from '../materials';
 
 /** 视角预设配置 */
 export interface CameraPreset {
@@ -23,6 +26,13 @@ export interface CameraPreset {
   pitchDeg: number;
   /** 飞往该水域时同步切换参考中心 */
   waterCenter: Cesium.Cartesian3;
+}
+
+/** 面板外部协同控制项 */
+export interface ControlPanelExtra {
+  fireworks: FireworksInstance[];
+  initialNightMode: boolean;
+  onToggleNightMode: (enabled: boolean) => void;
 }
 
 interface GenericSliderConfig<K extends string> {
@@ -60,6 +70,16 @@ type SnowSliderKey = keyof Pick<
   | 'coldTint'
 >;
 
+type FireworksSliderKey = keyof Pick<
+  FireworksOptions,
+  | 'numRockets'
+  | 'particlesMax'
+  | 'speed'
+  | 'explosionScale'
+  | 'brightness'
+  | 'gravity'
+>;
+
 const OCEAN_SLIDERS: GenericSliderConfig<OceanSliderKey>[] = [
   { key: 'waveScale', label: '波浪频率缩放', min: 0.008, max: 0.12, step: 0.002, digits: 3 },
   { key: 'waveHeight', label: '浪高强度', min: 0.2, max: 3.5, step: 0.05, digits: 2 },
@@ -82,6 +102,15 @@ const SNOW_SLIDERS: GenericSliderConfig<SnowSliderKey>[] = [
   { key: 'flakeScale', label: '雪花密度缩放', min: 0.5, max: 2.2, step: 0.05, digits: 2 },
   { key: 'fogStrength', label: '冬日寒雾强度', min: 0.0, max: 0.9, step: 0.02, digits: 2 },
   { key: 'coldTint', label: '冷色调氛围', min: 0.0, max: 0.7, step: 0.02, digits: 2 },
+];
+
+const FIREWORKS_SLIDERS: GenericSliderConfig<FireworksSliderKey>[] = [
+  { key: 'numRockets', label: '同时发射组数', min: 1, max: 8, step: 1, digits: 0 },
+  { key: 'particlesMax', label: '最大粒子数', min: 40, max: 200, step: 5, digits: 0 },
+  { key: 'speed', label: '绽放速度', min: 0.2, max: 2.0, step: 0.05, digits: 2 },
+  { key: 'explosionScale', label: '爆炸半径缩放', min: 0.5, max: 1.8, step: 0.05, digits: 2 },
+  { key: 'brightness', label: '火光亮度', min: 0.5, max: 3.0, step: 0.05, digits: 2 },
+  { key: 'gravity', label: '重力下坠系数', min: 2.0, max: 18.0, step: 0.2, digits: 1 },
 ];
 
 /**
@@ -157,7 +186,7 @@ function buildSliderGroup<K extends string, T extends Record<K, number>>(
 }
 
 /**
- * 创建并挂载右上角「环境天气 (4lfcz4) + 大面积水域 (MdXyzX)」双标签控制面板
+ * 创建并挂载右上角「烟花 (wttfzN) + 天气 (4lfcz4) + 水域 (MdXyzX)」三标签控制面板
  */
 export function createControlPanel(
   root: HTMLElement,
@@ -165,6 +194,7 @@ export function createControlPanel(
   controllers: OceanWaterController[],
   presets: CameraPreset[],
   snowWeather: SnowWeatherController,
+  extra: ControlPanelExtra,
 ): () => void {
   const panel = document.createElement('aside');
   panel.className = 'ocean-panel';
@@ -173,7 +203,7 @@ export function createControlPanel(
     <div class="ocean-panel-header">
       <div class="ocean-panel-title">
         <strong>Cesium Shadertoy 材质实验室</strong>
-        <span>4lfcz4 降雪天气 · MdXyzX 海洋水域</span>
+        <span>wttfzN 烟花 · 4lfcz4 降雪 · MdXyzX 水域</span>
       </div>
       <button type="button" class="ocean-toggle-btn" data-role="toggle">收起</button>
     </div>
@@ -190,16 +220,41 @@ export function createControlPanel(
       </div>
 
       <div class="ocean-section">
-        <div class="ocean-section-title">大面积水域视角切换</div>
+        <div class="ocean-section-title">场景视角切换</div>
         <div class="ocean-btn-grid" data-role="preset-list"></div>
       </div>
 
       <div class="ocean-tabs" role="tablist">
-        <button type="button" class="ocean-tab-btn active" data-tab="weather">环境天气 (4lfcz4)</button>
-        <button type="button" class="ocean-tab-btn" data-tab="water">大面积水域 (MdXyzX)</button>
+        <button type="button" class="ocean-tab-btn active" data-tab="fireworks">烟花 (wttfzN)</button>
+        <button type="button" class="ocean-tab-btn" data-tab="weather">天气 (4lfcz4)</button>
+        <button type="button" class="ocean-tab-btn" data-tab="water">水域 (MdXyzX)</button>
       </div>
 
-      <div class="ocean-tab-pane active" data-pane="weather">
+      <div class="ocean-tab-pane active" data-pane="fireworks">
+        <div class="ocean-section">
+          <label class="ocean-checkbox-row">
+            <span>开启 3D 烟花绽放</span>
+            <input type="checkbox" data-role="fw-enabled" />
+          </label>
+          <label class="ocean-checkbox-row">
+            <span>夜空氛围模式</span>
+            <input type="checkbox" data-role="fw-night-mode" />
+          </label>
+          <label class="ocean-checkbox-row">
+            <span>自带底部水面倒影</span>
+            <input type="checkbox" data-role="fw-water-refl" />
+          </label>
+          <div class="ocean-btn-grid" data-role="fw-presets"></div>
+        </div>
+
+        <div class="ocean-section">
+          <div class="ocean-section-title">发射与物理参数</div>
+          <div data-role="fw-sliders"></div>
+          <button type="button" class="ocean-btn primary" data-role="fw-reset">重置烟花参数</button>
+        </div>
+      </div>
+
+      <div class="ocean-tab-pane" data-pane="weather">
         <div class="ocean-section">
           <label class="ocean-checkbox-row">
             <span>开启降雪环境天气</span>
@@ -284,7 +339,7 @@ export function createControlPanel(
     toggleBtn.textContent = collapsed ? '展开' : '收起';
   });
 
-  // 渲染相机视角预设按钮
+  // 渲染视角预设按钮
   for (const preset of presets) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -299,6 +354,111 @@ export function createControlPanel(
     });
     presetListEl.appendChild(btn);
   }
+
+  // ===== 烟花绽放 (wttfzN) 控制绑定 =====
+  const fwEnabledInput = panel.querySelector<HTMLInputElement>('[data-role="fw-enabled"]')!;
+  const fwNightModeInput = panel.querySelector<HTMLInputElement>('[data-role="fw-night-mode"]')!;
+  const fwWaterReflInput = panel.querySelector<HTMLInputElement>('[data-role="fw-water-refl"]')!;
+  const fwPresetsEl = panel.querySelector<HTMLDivElement>('[data-role="fw-presets"]')!;
+  const fwSlidersEl = panel.querySelector<HTMLDivElement>('[data-role="fw-sliders"]')!;
+  const fwResetBtn = panel.querySelector<HTMLButtonElement>('[data-role="fw-reset"]')!;
+
+  const updateAllFireworks = (partial: Partial<FireworksOptions>) => {
+    for (const fw of extra.fireworks) {
+      fw.update(partial);
+    }
+  };
+
+  const syncFireworksSliders = buildSliderGroup<FireworksSliderKey, FireworksOptions>(
+    fwSlidersEl,
+    FIREWORKS_SLIDERS,
+    (key, value) => {
+      updateAllFireworks({ [key]: value } as Partial<FireworksOptions>);
+    },
+  );
+
+  const fwPresetBtns = new Map<FireworksPresetKey, HTMLButtonElement>();
+  const syncFireworksUi = (opts: FireworksOptions, activePreset?: FireworksPresetKey) => {
+    fwWaterReflInput.checked = opts.waterReflection;
+    syncFireworksSliders(opts);
+    fwPresetBtns.forEach((btn, key) => {
+      btn.classList.toggle('active', activePreset === key);
+    });
+  };
+
+  (Object.keys(FIREWORKS_PRESETS) as FireworksPresetKey[]).forEach((presetKey) => {
+    const def = FIREWORKS_PRESETS[presetKey];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ocean-btn';
+    btn.textContent = def.label;
+    btn.dataset.fwPreset = presetKey;
+    btn.addEventListener('click', () => {
+      let latest = extra.fireworks[0]?.getOptions() ?? DEFAULT_FIREWORKS_OPTIONS;
+      for (const fw of extra.fireworks) {
+        latest = fw.setPreset(presetKey);
+      }
+      syncFireworksUi(latest, presetKey);
+    });
+    fwPresetsEl.appendChild(btn);
+    fwPresetBtns.set(presetKey, btn);
+  });
+
+  fwEnabledInput.checked = true;
+  fwNightModeInput.checked = extra.initialNightMode;
+  syncFireworksUi(extra.fireworks[0]?.getOptions() ?? DEFAULT_FIREWORKS_OPTIONS, 'celebration');
+
+  fwEnabledInput.addEventListener('change', () => {
+    for (const fw of extra.fireworks) {
+      fw.setVisible(fwEnabledInput.checked);
+    }
+  });
+
+  // ===== 大面积水域 (MdXyzX) 同步辅助 =====
+  const oceanSlidersEl = panel.querySelector<HTMLDivElement>('[data-role="ocean-sliders"]')!;
+  const useSceneSunInput = panel.querySelector<HTMLInputElement>('[data-role="use-scene-sun"]')!;
+  const deepColorInput = panel.querySelector<HTMLInputElement>('[data-role="deep-color"]')!;
+  const shallowColorInput = panel.querySelector<HTMLInputElement>('[data-role="shallow-color"]')!;
+  const oceanResetBtn = panel.querySelector<HTMLButtonElement>('[data-role="ocean-reset"]')!;
+
+  const updateAllOceanControllers = (partial: Partial<OceanWaterOptions>) => {
+    for (const ctrl of controllers) {
+      ctrl.updateOptions(partial);
+    }
+  };
+
+  const syncOceanSliders = buildSliderGroup<
+    OceanSliderKey,
+    Omit<OceanWaterOptions, 'centerPosition'>
+  >(oceanSlidersEl, OCEAN_SLIDERS, (key, value) => {
+    updateAllOceanControllers({ [key]: value } as Partial<OceanWaterOptions>);
+  });
+
+  const syncOceanUi = (opts: Omit<OceanWaterOptions, 'centerPosition'>) => {
+    syncOceanSliders(opts);
+    useSceneSunInput.checked = opts.useSceneSun;
+    deepColorInput.value = opts.deepColor;
+    shallowColorInput.value = opts.shallowColor;
+  };
+
+  fwNightModeInput.addEventListener('change', () => {
+    extra.onToggleNightMode(fwNightModeInput.checked);
+    if (controllers[0]) {
+      syncOceanUi(controllers[0].getOptions());
+    }
+  });
+
+  fwWaterReflInput.addEventListener('change', () => {
+    updateAllFireworks({ waterReflection: fwWaterReflInput.checked });
+  });
+
+  fwResetBtn.addEventListener('click', () => {
+    updateAllFireworks({
+      ...FIREWORKS_PRESETS.celebration.patch,
+      waterReflection: false,
+    });
+    syncFireworksUi(extra.fireworks[0]?.getOptions() ?? DEFAULT_FIREWORKS_OPTIONS, 'celebration');
+  });
 
   // ===== 环境天气 (4lfcz4) 控制绑定 =====
   const snowEnabledInput = panel.querySelector<HTMLInputElement>('[data-role="snow-enabled"]')!;
@@ -344,7 +504,8 @@ export function createControlPanel(
     weatherPresetBtns.set(presetKey, btn);
   });
 
-  syncSnowUi(snowWeather.getOptions(), 'moderate');
+  const initialSnow = snowWeather.getOptions();
+  syncSnowUi(initialSnow, initialSnow.enabled ? 'moderate' : 'clear');
 
   snowEnabledInput.addEventListener('change', () => {
     snowWeather.setEnabled(snowEnabledInput.checked);
@@ -368,33 +529,7 @@ export function createControlPanel(
     syncSnowUi(snowWeather.getOptions(), 'moderate');
   });
 
-  // ===== 大面积水域 (MdXyzX) 控制绑定 =====
-  const oceanSlidersEl = panel.querySelector<HTMLDivElement>('[data-role="ocean-sliders"]')!;
-  const useSceneSunInput = panel.querySelector<HTMLInputElement>('[data-role="use-scene-sun"]')!;
-  const deepColorInput = panel.querySelector<HTMLInputElement>('[data-role="deep-color"]')!;
-  const shallowColorInput = panel.querySelector<HTMLInputElement>('[data-role="shallow-color"]')!;
-  const oceanResetBtn = panel.querySelector<HTMLButtonElement>('[data-role="ocean-reset"]')!;
-
-  const updateAllOceanControllers = (partial: Partial<OceanWaterOptions>) => {
-    for (const ctrl of controllers) {
-      ctrl.updateOptions(partial);
-    }
-  };
-
-  const syncOceanSliders = buildSliderGroup<
-    OceanSliderKey,
-    Omit<OceanWaterOptions, 'centerPosition'>
-  >(oceanSlidersEl, OCEAN_SLIDERS, (key, value) => {
-    updateAllOceanControllers({ [key]: value } as Partial<OceanWaterOptions>);
-  });
-
-  const syncOceanUi = (opts: Omit<OceanWaterOptions, 'centerPosition'>) => {
-    syncOceanSliders(opts);
-    useSceneSunInput.checked = opts.useSceneSun;
-    deepColorInput.value = opts.deepColor;
-    shallowColorInput.value = opts.shallowColor;
-  };
-
+  // 初始化水域 UI 同步
   syncOceanUi(controllers[0]?.getOptions() ?? DEFAULT_OCEAN_WATER_OPTIONS);
 
   useSceneSunInput.addEventListener('change', () => {
