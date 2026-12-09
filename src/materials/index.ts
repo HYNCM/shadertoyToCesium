@@ -3,6 +3,7 @@
  * - 大面积水域材质（MdXyzX）：createOceanWater / createOceanWaterMaterial
  * - 环境降雪天气（4lfcz4）：createSnowWeather / createSnowMaterial
  * - 3D 烟花绽放（wttfzN）：createFireworks / createFireworksMaterial
+ * - GPU 粒子无人机蜂群（GL_POINTS）：createDroneSwarm / DroneParticlePrimitive
  * 本目录仅依赖 cesium，可直接整体复制到任意 Cesium 项目中使用。
  */
 
@@ -62,3 +63,31 @@ export type {
   CreateFireworksParams,
   FireworksInstance,
 } from './FireworksMaterial';
+
+export {
+  DRONE_FORMATION_LABELS,
+  DEFAULT_DRONE_SWARM_OPTIONS,
+  generateDroneFormation,
+  DroneParticlePrimitive,
+  createDroneSwarm,
+} from './DroneSwarmPrimitive';
+export type {
+  DroneFormationName,
+  CustomDroneFormation,
+  DroneSwarmPositionInput,
+  DroneSwarmOptions,
+  DroneParticlePrimitiveOptions,
+  CreateDroneSwarmParams,
+  DroneSwarmInstance,
+} from './DroneSwarmPrimitive';
+
+export {
+  sampleCanvasToFormation,
+  createTextFormation,
+  createImageFormation,
+} from './droneFormationSampler';
+export type {
+  CanvasFormationOptions,
+  TextFormationOptions,
+  ImageFormationOptions,
+} from './droneFormationSampler';

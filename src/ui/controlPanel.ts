@@ -13,6 +13,11 @@ import {
   FireworksInstance,
   FireworksOptions,
   FireworksPresetKey,
+  DEFAULT_DRONE_SWARM_OPTIONS,
+  DRONE_FORMATION_LABELS,
+  DroneFormationName,
+  DroneSwarmInstance,
+  DroneSwarmOptions,
 } from '../materials';
 
 /** 视角预设配置 */
@@ -30,6 +35,7 @@ export interface CameraPreset {
 
 /** 面板外部协同控制项 */
 export interface ControlPanelExtra {
+  droneSwarm: DroneSwarmInstance;
   fireworks: FireworksInstance[];
   initialNightMode: boolean;
   onToggleNightMode: (enabled: boolean) => void;
@@ -80,6 +86,13 @@ type FireworksSliderKey = keyof Pick<
   | 'gravity'
 >;
 
+type DroneSliderKey =
+  | 'progress'
+  | keyof Pick<
+      DroneSwarmOptions,
+      'headingDeg' | 'pointScale' | 'brightness' | 'arcHeight' | 'hoverAmplitude' | 'transitionDuration'
+    >;
+
 const OCEAN_SLIDERS: GenericSliderConfig<OceanSliderKey>[] = [
   { key: 'waveScale', label: '波浪频率缩放', min: 0.008, max: 0.12, step: 0.002, digits: 3 },
   { key: 'waveHeight', label: '浪高强度', min: 0.2, max: 3.5, step: 0.05, digits: 2 },
@@ -112,6 +125,60 @@ const FIREWORKS_SLIDERS: GenericSliderConfig<FireworksSliderKey>[] = [
   { key: 'brightness', label: '火光亮度', min: 0.5, max: 3.0, step: 0.05, digits: 2 },
   { key: 'gravity', label: '重力下坠系数', min: 2.0, max: 18.0, step: 0.2, digits: 1 },
 ];
+
+const DRONE_SLIDERS: GenericSliderConfig<DroneSliderKey>[] = [
+  { key: 'progress', label: '手动过渡进度', min: 0.0, max: 1.0, step: 0.01, digits: 2 },
+  { key: 'headingDeg', label: '阵型朝向角 (°)', min: 0, max: 360, step: 2, digits: 0 },
+  { key: 'pointScale', label: '粒子像素缩放', min: 1200, max: 8000, step: 100, digits: 0 },
+  { key: 'brightness', label: '发光亮度', min: 0.4, max: 2.5, step: 0.05, digits: 2 },
+  { key: 'arcHeight', label: '飞行弧线扰动', min: 0, max: 80, step: 2, digits: 0 },
+  { key: 'hoverAmplitude', label: '悬停微颤幅度', min: 0.0, max: 3.0, step: 0.05, digits: 2 },
+  { key: 'transitionDuration', label: '变换时长 (s)', min: 1.5, max: 12.0, step: 0.5, digits: 1 },
+];
+
+/**
+ * 动态绘制用于演示图片转无人机阵型的彩色徽标 DataURL（零外部网络依赖）
+ */
+function createSampleLogoDataUrl(): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = 280;
+  canvas.height = 280;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 280, 280);
+
+  // 绘制外侧行星环
+  ctx.save();
+  ctx.translate(140, 140);
+  ctx.rotate(-0.38);
+  const ringGrad = ctx.createLinearGradient(-120, 0, 120, 0);
+  ringGrad.addColorStop(0, '#00f2fe');
+  ringGrad.addColorStop(1, '#ff6ec7');
+  ctx.strokeStyle = ringGrad;
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 114, 34, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // 绘制中心五角星徽标
+  const starGrad = ctx.createLinearGradient(60, 40, 220, 230);
+  starGrad.addColorStop(0, '#ffd700');
+  starGrad.addColorStop(1, '#ff5e3a');
+  ctx.fillStyle = starGrad;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 78 : 34;
+    const angle = (i * Math.PI) / 5 - Math.PI / 2;
+    const x = 140 + Math.cos(angle) * r;
+    const y = 140 + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  return canvas.toDataURL('image/png');
+}
 
 /**
  * 格式化相机海拔高度显示
@@ -186,7 +253,7 @@ function buildSliderGroup<K extends string, T extends Record<K, number>>(
 }
 
 /**
- * 创建并挂载右上角「烟花 (wttfzN) + 天气 (4lfcz4) + 水域 (MdXyzX)」三标签控制面板
+ * 创建并挂载右上角四标签控制面板（无人机 / 烟花 / 天气 / 水域）
  */
 export function createControlPanel(
   root: HTMLElement,
@@ -203,7 +270,7 @@ export function createControlPanel(
     <div class="ocean-panel-header">
       <div class="ocean-panel-title">
         <strong>Cesium Shadertoy 材质实验室</strong>
-        <span>wttfzN 烟花 · 4lfcz4 降雪 · MdXyzX 水域</span>
+        <span>无人机蜂群 · 烟花 · 降雪 · 大面积水域</span>
       </div>
       <button type="button" class="ocean-toggle-btn" data-role="toggle">收起</button>
     </div>
@@ -225,12 +292,85 @@ export function createControlPanel(
       </div>
 
       <div class="ocean-tabs" role="tablist">
-        <button type="button" class="ocean-tab-btn active" data-tab="fireworks">烟花 (wttfzN)</button>
+        <button type="button" class="ocean-tab-btn active" data-tab="drone">无人机 (GPU)</button>
+        <button type="button" class="ocean-tab-btn" data-tab="fireworks">烟花 (wttfzN)</button>
         <button type="button" class="ocean-tab-btn" data-tab="weather">天气 (4lfcz4)</button>
         <button type="button" class="ocean-tab-btn" data-tab="water">水域 (MdXyzX)</button>
       </div>
 
-      <div class="ocean-tab-pane active" data-pane="fireworks">
+      <div class="ocean-tab-pane active" data-pane="drone">
+        <div class="ocean-section">
+          <label class="ocean-checkbox-row">
+            <span data-role="drone-count-label">开启无人机蜂群 (${extra.droneSwarm.count} 架)</span>
+            <input type="checkbox" data-role="drone-enabled" />
+          </label>
+          <label class="ocean-checkbox-row">
+            <span>自动循环编排</span>
+            <input type="checkbox" data-role="drone-autoplay" />
+          </label>
+          <div class="ocean-section-title">机群规模（GPU 粒子数）</div>
+          <div class="ocean-btn-grid" data-role="drone-counts"></div>
+          <div class="ocean-section-title">3D 阵型一键切换</div>
+          <div class="ocean-btn-grid" data-role="drone-formations"></div>
+        </div>
+
+        <div class="ocean-section">
+          <div class="ocean-section-title">文字 / 图片阵型转换</div>
+          <div class="ocean-input-row">
+            <input
+              type="text"
+              class="ocean-text-input"
+              data-role="drone-text-input"
+              value="星河璀璨"
+              placeholder="输入中文文字或数字..."
+              maxlength="16"
+            />
+            <button type="button" class="ocean-btn primary" data-role="drone-text-apply">变换文字</button>
+          </div>
+          <div class="ocean-btn-grid">
+            <button type="button" class="ocean-btn" data-role="drone-text-star">星河璀璨</button>
+            <button type="button" class="ocean-btn" data-role="drone-text-2026">2026</button>
+            <button type="button" class="ocean-btn" data-role="drone-sample-logo">示例 Logo</button>
+            <button type="button" class="ocean-btn" data-role="drone-upload-btn">上传图片</button>
+          </div>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            class="ocean-hidden-file"
+            data-role="drone-file-input"
+          />
+          <label class="ocean-checkbox-row">
+            <span>智能自动抠图 (任意纯色背景)</span>
+            <input type="checkbox" data-role="drone-auto-bg" checked />
+          </label>
+          <label class="ocean-checkbox-row">
+            <span>JPG 黑底去背景</span>
+            <input type="checkbox" data-role="drone-dark-bg" />
+          </label>
+          <label class="ocean-control-row">
+            <div class="ocean-control-header">
+              <span>抠图色差容差</span>
+              <span data-role="drone-tol-val">0.24</span>
+            </div>
+            <input type="range" min="0.05" max="0.55" step="0.01" value="0.24" data-role="drone-tol-input" />
+          </label>
+          <label class="ocean-control-row">
+            <div class="ocean-control-header">
+              <span>轮廓加权比例</span>
+              <span data-role="drone-edge-val">0.42</span>
+            </div>
+            <input type="range" min="0.00" max="0.80" step="0.02" value="0.42" data-role="drone-edge-input" />
+          </label>
+        </div>
+
+        <div class="ocean-section">
+          <div class="ocean-section-title">飞行与发光参数</div>
+          <div data-role="drone-sliders"></div>
+          <button type="button" class="ocean-btn primary" data-role="drone-reset">重置无人机参数</button>
+        </div>
+      </div>
+
+      <div class="ocean-tab-pane" data-pane="fireworks">
         <div class="ocean-section">
           <label class="ocean-checkbox-row">
             <span>开启 3D 烟花绽放</span>
@@ -354,6 +494,209 @@ export function createControlPanel(
     });
     presetListEl.appendChild(btn);
   }
+
+  // ===== 无人机蜂群 (GPU 粒子) 控制绑定 =====
+  const droneEnabledInput = panel.querySelector<HTMLInputElement>('[data-role="drone-enabled"]')!;
+  const droneAutoPlayInput = panel.querySelector<HTMLInputElement>('[data-role="drone-autoplay"]')!;
+  const droneCountLabelEl = panel.querySelector<HTMLSpanElement>('[data-role="drone-count-label"]')!;
+  const droneCountsEl = panel.querySelector<HTMLDivElement>('[data-role="drone-counts"]')!;
+  const droneFormationsEl = panel.querySelector<HTMLDivElement>('[data-role="drone-formations"]')!;
+  const droneSlidersEl = panel.querySelector<HTMLDivElement>('[data-role="drone-sliders"]')!;
+  const droneResetBtn = panel.querySelector<HTMLButtonElement>('[data-role="drone-reset"]')!;
+  const droneTextInput = panel.querySelector<HTMLInputElement>('[data-role="drone-text-input"]')!;
+  const droneTextApplyBtn = panel.querySelector<HTMLButtonElement>('[data-role="drone-text-apply"]')!;
+  const droneTextStarBtn = panel.querySelector<HTMLButtonElement>('[data-role="drone-text-star"]')!;
+  const droneText2026Btn = panel.querySelector<HTMLButtonElement>('[data-role="drone-text-2026"]')!;
+  const droneSampleLogoBtn = panel.querySelector<HTMLButtonElement>('[data-role="drone-sample-logo"]')!;
+  const droneUploadBtn = panel.querySelector<HTMLButtonElement>('[data-role="drone-upload-btn"]')!;
+  const droneFileInput = panel.querySelector<HTMLInputElement>('[data-role="drone-file-input"]')!;
+  const droneAutoBgInput = panel.querySelector<HTMLInputElement>('[data-role="drone-auto-bg"]')!;
+  const droneDarkBgInput = panel.querySelector<HTMLInputElement>('[data-role="drone-dark-bg"]')!;
+  const droneTolInput = panel.querySelector<HTMLInputElement>('[data-role="drone-tol-input"]')!;
+  const droneTolValEl = panel.querySelector<HTMLSpanElement>('[data-role="drone-tol-val"]')!;
+  const droneEdgeInput = panel.querySelector<HTMLInputElement>('[data-role="drone-edge-input"]')!;
+  const droneEdgeValEl = panel.querySelector<HTMLSpanElement>('[data-role="drone-edge-val"]')!;
+
+  const syncDroneSliders = buildSliderGroup<
+    DroneSliderKey,
+    DroneSwarmOptions & { progress: number }
+  >(droneSlidersEl, DRONE_SLIDERS, (key, value) => {
+    if (key === 'progress') {
+      extra.droneSwarm.setAutoPlay(false);
+      droneAutoPlayInput.checked = false;
+      extra.droneSwarm.setProgress(value);
+    } else if (key === 'headingDeg') {
+      extra.droneSwarm.setHeading(value);
+    } else {
+      extra.droneSwarm.update({ [key]: value } as Partial<DroneSwarmOptions>);
+    }
+  });
+
+  const countPresets = [4000, 8000, 12000, 20000];
+  const countBtns = new Map<number, HTMLButtonElement>();
+  const formationBtns = new Map<DroneFormationName, HTMLButtonElement>();
+
+  const syncDroneUi = () => {
+    const opts = extra.droneSwarm.getOptions();
+    droneCountLabelEl.textContent = `开启无人机蜂群 (${opts.count} 架)`;
+    droneEnabledInput.checked = extra.droneSwarm.primitive.show;
+    droneAutoPlayInput.checked = opts.autoPlay;
+    syncDroneSliders(opts);
+    countBtns.forEach((btn, cnt) => {
+      btn.classList.toggle('active', opts.count === cnt);
+    });
+    formationBtns.forEach((btn, name) => {
+      btn.classList.toggle('active', opts.formationName === name);
+    });
+  };
+
+  for (const cnt of countPresets) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ocean-btn';
+    btn.textContent = `${cnt} 架`;
+    btn.dataset.droneCount = String(cnt);
+    btn.addEventListener('click', async () => {
+      await extra.droneSwarm.setCount(cnt);
+      syncDroneUi();
+    });
+    droneCountsEl.appendChild(btn);
+    countBtns.set(cnt, btn);
+  }
+
+  (Object.keys(DRONE_FORMATION_LABELS) as DroneFormationName[]).forEach((name) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ocean-btn';
+    btn.textContent = DRONE_FORMATION_LABELS[name];
+    btn.dataset.formation = name;
+    btn.addEventListener('click', () => {
+      extra.droneSwarm.setFormation(name);
+      syncDroneUi();
+    });
+    droneFormationsEl.appendChild(btn);
+    formationBtns.set(name, btn);
+  });
+
+  syncDroneUi();
+
+  droneEnabledInput.addEventListener('change', () => {
+    extra.droneSwarm.setVisible(droneEnabledInput.checked);
+  });
+
+  droneAutoPlayInput.addEventListener('change', () => {
+    extra.droneSwarm.setAutoPlay(droneAutoPlayInput.checked);
+  });
+
+  const applyCustomText = (text: string, colorStart = '#00f2fe', colorEnd = '#ff6ec7') => {
+    droneTextInput.value = text;
+    extra.droneSwarm.setTextFormation(text, {
+      colorStart,
+      colorEnd,
+      physicalWidth: 320,
+    });
+    syncDroneUi();
+  };
+
+  droneTextApplyBtn.addEventListener('click', () => {
+    applyCustomText(droneTextInput.value);
+  });
+
+  droneTextInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      applyCustomText(droneTextInput.value);
+    }
+  });
+
+  droneTextStarBtn.addEventListener('click', () => {
+    applyCustomText('星河璀璨', '#00f2fe', '#ff6ec7');
+  });
+
+  droneText2026Btn.addEventListener('click', () => {
+    applyCustomText('2026', '#ffd700', '#ff6d00');
+  });
+
+  const getImageSampleOptions = () => ({
+    physicalWidth: 280,
+    autoRemoveBackground: droneAutoBgInput.checked,
+    backgroundTolerance: Number(droneTolInput.value),
+    edgeWeightRatio: Number(droneEdgeInput.value),
+    removeDarkBackground: droneDarkBgInput.checked,
+  });
+
+  // 平滑动画过渡到 1.00 后定格展示上传图片，避免被自动轮播打断
+  let customAnimRaf = 0;
+  const playOnceToTarget = (durationMs = 1400) => {
+    cancelAnimationFrame(customAnimRaf);
+    extra.droneSwarm.setAutoPlay(false);
+    const start = performance.now();
+    const tick = () => {
+      const p = Math.min(1.0, (performance.now() - start) / durationMs);
+      extra.droneSwarm.setProgress(p);
+      if (p < 1.0) {
+        customAnimRaf = requestAnimationFrame(tick);
+      } else {
+        syncDroneUi();
+      }
+    };
+    customAnimRaf = requestAnimationFrame(tick);
+  };
+
+  let resampleTimer: number | undefined;
+  const scheduleImageResample = () => {
+    window.clearTimeout(resampleTimer);
+    resampleTimer = window.setTimeout(async () => {
+      await extra.droneSwarm.resampleActiveImage(getImageSampleOptions());
+      syncDroneUi();
+    }, 100);
+  };
+
+  droneAutoBgInput.addEventListener('change', scheduleImageResample);
+  droneDarkBgInput.addEventListener('change', scheduleImageResample);
+  droneTolInput.addEventListener('input', () => {
+    droneTolValEl.textContent = Number(droneTolInput.value).toFixed(2);
+    scheduleImageResample();
+  });
+  droneEdgeInput.addEventListener('input', () => {
+    droneEdgeValEl.textContent = Number(droneEdgeInput.value).toFixed(2);
+    scheduleImageResample();
+  });
+
+  droneSampleLogoBtn.addEventListener('click', async () => {
+    await extra.droneSwarm.setImageFormation(createSampleLogoDataUrl(), getImageSampleOptions());
+    playOnceToTarget();
+    syncDroneUi();
+  });
+
+  droneUploadBtn.addEventListener('click', () => {
+    droneFileInput.click();
+  });
+
+  droneFileInput.addEventListener('change', async () => {
+    const file = droneFileInput.files?.[0];
+    if (!file) return;
+    try {
+      await extra.droneSwarm.setImageFormation(file, getImageSampleOptions());
+      playOnceToTarget();
+      syncDroneUi();
+    } catch (err) {
+      console.error('图片阵型转换失败:', err);
+    } finally {
+      droneFileInput.value = '';
+    }
+  });
+
+  droneResetBtn.addEventListener('click', () => {
+    extra.droneSwarm.update({
+      ...DEFAULT_DRONE_SWARM_OPTIONS,
+      headingDeg: 38,
+      pointScale: 4200,
+      brightness: 1.25,
+    });
+    extra.droneSwarm.setAutoPlay(true);
+    extra.droneSwarm.setVisible(true);
+    syncDroneUi();
+  });
 
   // ===== 烟花绽放 (wttfzN) 控制绑定 =====
   const fwEnabledInput = panel.querySelector<HTMLInputElement>('[data-role="fw-enabled"]')!;
@@ -529,7 +872,6 @@ export function createControlPanel(
     syncSnowUi(snowWeather.getOptions(), 'moderate');
   });
 
-  // 初始化水域 UI 同步
   syncOceanUi(controllers[0]?.getOptions() ?? DEFAULT_OCEAN_WATER_OPTIONS);
 
   useSceneSunInput.addEventListener('change', () => {
@@ -549,7 +891,7 @@ export function createControlPanel(
     syncOceanUi(DEFAULT_OCEAN_WATER_OPTIONS);
   });
 
-  // FPS 与相机高度实时监控
+  // FPS、相机高度以及自动编排进度实时监控
   let frameCount = 0;
   let lastSampleTime = performance.now();
   const removePostRender = viewer.scene.postRender.addEventListener(() => {
@@ -560,6 +902,10 @@ export function createControlPanel(
       const fps = Math.round((frameCount * 1000) / dt);
       fpsEl.textContent = `${fps} FPS`;
       altEl.textContent = formatAltitude(viewer.camera.positionCartographic.height);
+      const droneOpts = extra.droneSwarm.getOptions();
+      if (droneOpts.autoPlay) {
+        syncDroneUi();
+      }
       frameCount = 0;
       lastSampleTime = now;
     }

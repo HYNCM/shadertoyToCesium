@@ -1,9 +1,10 @@
-# Cesium Shadertoy 材质库（烟花绽放 + 大面积水域 + 环境降雪）
+# Cesium Shadertoy & GPU 粒子材质库（无人机蜂群 + 图文阵型 + 烟花 + 水域 + 降雪）
 
-本项目基于 **Vite + TypeScript + Cesium** 构建，将三个 Shadertoy 着色器移植并封装为**零业务耦合、传入必要参数即可一键调用**的 Cesium 材质方法：
-1. **3D 烟花绽放 (`wttfzN`)**：[`fireworks with fake physics`](https://www.shadertoy.com/view/wttfzN)
-2. **大面积程序化水域 (`MdXyzX`)**：[`Very fast procedural ocean`](https://www.shadertoy.com/view/MdXyzX)
-3. **环境降雪天气 (`4lfcz4`)**：[`Snow is falling`](https://www.shadertoy.com/view/4lfcz4)
+本项目基于 **Vite + TypeScript + Cesium** 构建，提供 4 套**零业务耦合、传入必要参数即可一键调用**的 Cesium 特效与材质模块：
+1. **GPU 粒子无人机蜂群 (`GL_POINTS`)**：自定义 `DroneParticlePrimitive`，支持 **中文文字 / 图片 Logo 转 3D 点云阵型**、局部 ENU 防抖、三次缓动插值与 `ADDITIVE_BLEND` 径向光晕。
+2. **3D 烟花绽放 (`wttfzN`)**：[`fireworks with fake physics`](https://www.shadertoy.com/view/wttfzN)
+3. **大面积程序化水域 (`MdXyzX`)**：[`Very fast procedural ocean`](https://www.shadertoy.com/view/MdXyzX)
+4. **环境降雪天气 (`4lfcz4`)**：[`Snow is falling`](https://www.shadertoy.com/view/4lfcz4)
 
 ---
 
@@ -13,107 +14,109 @@
 
 ```text
 src/materials/
-├── index.ts                 # 统一导出入口
-├── fireworksShader.ts       # wttfzN 烟花绽放 GLSL
-├── FireworksMaterial.ts     # createFireworks / createFireworksMaterial
-├── oceanWaterShader.ts      # MdXyzX 大面积水域 GLSL
-├── OceanWaterMaterial.ts    # createOceanWater / createOceanWaterMaterial
-├── snowWeatherShader.ts     # 4lfcz4 环境降雪 GLSL
-└── SnowWeatherMaterial.ts   # createSnowWeather / createSnowMaterial
+├── index.ts                  # 统一导出入口
+├── droneSwarmShader.ts       # GPU 粒子无人机蜂群 VS / FS
+├── droneFormationSampler.ts  # sampleCanvasToFormation / createTextFormation / createImageFormation
+├── DroneSwarmPrimitive.ts    # createDroneSwarm / DroneParticlePrimitive / generateDroneFormation
+├── fireworksShader.ts        # wttfzN 烟花绽放 GLSL
+├── FireworksMaterial.ts      # createFireworks / createFireworksMaterial
+├── oceanWaterShader.ts       # MdXyzX 大面积水域 GLSL
+├── OceanWaterMaterial.ts     # createOceanWater / createOceanWaterMaterial
+├── snowWeatherShader.ts      # 4lfcz4 环境降雪 GLSL
+└── SnowWeatherMaterial.ts    # createSnowWeather / createSnowMaterial
 ```
 
 ---
 
-## 二、3D 烟花绽放调用示例 (`createFireworks`)
+## 二、无人机蜂群 + 中文文字 / 图片 Logo 阵型示例
 
-### 方式 A：一行在指定经纬度上空绽放烟花
+### 方式 A：一行生成中文文字与图片阵型并自动编排
 
 ```ts
-import { createFireworks } from './materials';
+import {
+  createDroneSwarm,
+  createTextFormation,
+  createImageFormation,
+} from './materials';
 
-const fw = createFireworks(viewer, {
-  position: [123.07, 30.01, 0], // 发射锚点经纬度 [lon, lat, height]
-  width: 1500,                  // 烟花幕布横向宽度（米）
-  height: 950,                  // 烟花幕布竖直高度（米）
-  preset: 'celebration',        // 'celebration' 盛大庆典 | 'romantic' 柔和星火 | 'grandFinale' 密集齐放
-  billboard: true,              // 绕天顶轴水平朝向相机
+const COUNT = 4000;
+const textForm = createTextFormation('星河璀璨', COUNT, {
+  colorStart: '#00f2fe',
+  colorEnd: '#ff6ec7',
+  physicalWidth: 320,
+});
+const logoForm = await createImageFormation('/logo.png', COUNT, {
+  physicalWidth: 260,
+  autoRemoveBackground: true, // 自动识别边缘主色并 BFS 泛洪去背（支持红/白/蓝/黑等任意纯色背景）
+  backgroundTolerance: 0.24,  // 色差容差
+  edgeWeightRatio: 0.42,      // 轮廓与高梯度细节（如龙须/龙爪）加权占比
+  reliefDepth: 10,            // 亮度 3D 浮雕深度（米）
+  autoCrop: true,             // 自动裁切周围空白居中
 });
 
-fw.setPreset('grandFinale');
-fw.update({ brightness: 2.0, gravity: 8.5 });
-fw.setVisible(true);
-// fw.destroy();
+const swarm = createDroneSwarm(viewer, {
+  position: [123.076, 30.011, 210], // 表演中心经纬度 [lon, lat, height]
+  count: COUNT,
+  headingDeg: 38,                   // 正面朝向地理方位角（默认 180 朝正南）
+  formations: [textForm, 'heart', logoForm, 'sphere'],
+});
+
+// 运行时动态调整机群规模、变换文字或调整朝向
+await swarm.setCount(12000);
+swarm.setTextFormation('你好世界', { colorStart: '#ffd700', colorEnd: '#ff4081' });
+swarm.setHeading(90); // 转向正东
 ```
 
-### 方式 B：仅获取动态烟花 `Cesium.Material`
+### 方式 B：底层使用任意自定义离屏 Canvas
 
 ```ts
-import { createFireworksMaterial } from './materials';
+import { sampleCanvasToFormation } from './materials';
 
-const fwMat = createFireworksMaterial(viewer, { preset: 'romantic' });
-// 将 fwMat.material 赋给自定义 Primitive 的 MaterialAppearance
+// 在自己的 canvas 上任意绘图后采样为 Float32Array 点云
+const customFormation = sampleCanvasToFormation(myCanvas, 4000, {
+  physicalWidth: 260,
+  zOffset: 0,
+  thickness: 5,
+  alphaThreshold: 128,
+  removeDarkBackground: false,
+  step: 2,
+});
+
+swarm.setFormation(customFormation);
 ```
-
-### `createFireworks` 核心参数说明
-
-| 参数 | 必填 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `position` | 是 | - | 发射基准点坐标（`[lon, lat]` / `[lon, lat, height]` / `Cartesian3`） |
-| `width` / `height` | 否 | `1600` / `1000` | 烟花幕布三维尺寸（米） |
-| `billboard` | 否 | `true` | 是否水平圆柱朝向相机 |
-| `preset` | 否 | `'celebration'` | 预设模式：`'celebration'` / `'romantic'` / `'grandFinale'` |
-| `numRockets` | 否 | `4` | 同时发射的火箭组数（`1 ~ 8`） |
-| `particlesMax` | 否 | `160` | 单发最大粒子数（最高 `200`） |
-| `speed` | 否 | `0.85` | 动画时间流速倍率 |
-| `explosionScale` | 否 | `1.0` | 爆炸散开半径缩放 |
-| `brightness` | 否 | `1.5` | 焰火整体亮度倍率 |
-| `gravity` | 否 | `9.81` | 粒子抛物线重力下坠系数 |
 
 ---
 
-## 三、大面积水域调用示例 (`createOceanWater`)
+## 三、3D 烟花、大面积水域与环境降雪调用示例
 
 ```ts
-import { createOceanWater } from './materials';
+import { createFireworks, createOceanWater, createSnowWeather } from './materials';
 
+// 1. 3D 烟花绽放
+const fw = createFireworks(viewer, {
+  position: [123.068, 30.008, 0],
+  preset: 'celebration', // 'celebration' | 'romantic' | 'grandFinale'
+});
+
+// 2. 大面积水域
 const water = createOceanWater(viewer, {
   positions: [122.65, 29.70, 123.55, 29.70, 123.55, 30.50, 122.65, 30.50],
-  height: 0,
   waveScale: 0.032,
-  waveHeight: 1.35,
-  dragMult: 0.38,
 });
 
-water.update({ waveSpeed: 1.4, sunElevation: 15 });
-```
-
-也可通过 `createOceanWaterMaterial(viewer, { center: [lon, lat] })` 仅获取带 RTE 双精度防抖的 `Cesium.Material`。
-
----
-
-## 四、环境降雪天气调用示例 (`createSnowWeather`)
-
-```ts
-import { createSnowWeather } from './materials';
-
+// 3. 环境降雪天气
 const snow = createSnowWeather(viewer, {
   preset: 'moderate', // 'light' | 'moderate' | 'blizzard' | 'clear'
-  autoAltitudeFade: true,
 });
-
-snow.setPreset('blizzard');
-snow.setEnabled(false);
 ```
-
-也可通过 `createSnowMaterial(viewer, { preset: 'light' })` 仅获取带动画同步的 `Cesium.Material`。
 
 ---
 
-## 五、本地运行演示项目
+## 四、本地运行演示项目
 
 ```bash
 npm install
 npm run dev
 ```
 
-访问 `http://localhost:5173`，可在右上角面板的「烟花 (wttfzN)」「天气 (4lfcz4)」「水域 (MdXyzX)」标签页中实时调试并组合多种效果。
+访问 `http://localhost:5173`，可在右上角面板的「无人机 (GPU)」「烟花 (wttfzN)」「天气 (4lfcz4)」「水域 (MdXyzX)」标签页中实时调试图文阵型转换与多特效叠加效果。

@@ -2,9 +2,11 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './style.css';
 import {
+  createDroneSwarm,
   createFireworks,
   createOceanWater,
   createSnowWeather,
+  createTextFormation,
   DEFAULT_OCEAN_WATER_OPTIONS,
 } from './materials';
 import { EAST_CHINA_SEA_PRESET, TAIHU_LAKE_PRESET } from './utils/waterGeometry';
@@ -66,7 +68,31 @@ function initApp(): void {
     alpha: 0.88,
   });
 
-  // 2. 在东海与太湖上空布置 3 组错峰 3D 烟花绽放（wttfzN）
+  // 2. 在东海夜景海面上空部署 8000 架 GPU 粒子无人机蜂群表演（含中文文字与 3D 阵型编排）
+  const droneCount = 8000;
+  const starRiverText = createTextFormation('星河璀璨', droneCount, {
+    colorStart: '#00f2fe',
+    colorEnd: '#ff6ec7',
+    physicalWidth: 320,
+  });
+  const year2026Text = createTextFormation('2026', droneCount, {
+    colorStart: '#ffd700',
+    colorEnd: '#ff6d00',
+    physicalWidth: 250,
+  });
+
+  const droneSwarm = createDroneSwarm(viewer, {
+    position: [123.076, 30.011, 210],
+    count: droneCount,
+    scale: 1.35,
+    headingDeg: 38,
+    pointScale: 4400,
+    brightness: 1.28,
+    holdDuration: 3.2,
+    formations: [starRiverText, 'heart', 'sphere', year2026Text, 'galaxy', 'torus'],
+  });
+
+  // 3. 在东海左右两侧与太湖上空布置 3 组错峰 3D 烟花绽放（wttfzN）
   const ecsFireworkLeft = createFireworks(viewer, {
     position: [123.068, 30.008, 0],
     width: 1500,
@@ -91,12 +117,12 @@ function initApp(): void {
     preset: 'celebration',
   });
 
-  // 3. 接入 4lfcz4 环境降雪天气（初始晴朗，可在面板随时一键开启叠加雪夜烟花）
+  // 4. 接入 4lfcz4 环境降雪天气（初始晴朗，可在面板随时一键开启叠加雪夜表演）
   const snowWeather = createSnowWeather(viewer, {
     preset: 'clear',
   });
 
-  // 4. 夜空氛围切换辅助：压暗地球底图与大气，突出烟花自发光与夜海倒影
+  // 5. 夜空氛围切换辅助：压暗地球底图与大气，突出无人机与烟花发光效果
   const applyNightAtmosphere = (enabled: boolean) => {
     if (enabled) {
       baseLayer.brightness = 0.28;
@@ -139,28 +165,28 @@ function initApp(): void {
     }
   };
 
-  // 默认开启夜空氛围以突出海上烟花夜景
+  // 默认开启夜空氛围以突出无人机蜂群与海上烟花效果
   applyNightAtmosphere(true);
 
   const presets: CameraPreset[] = [
     {
-      id: 'ecs-fireworks',
-      label: '海上烟花夜景 (220m)',
-      lon: 123.088,
+      id: 'ecs-drone-fireworks',
+      label: '海上蜂群+烟花',
+      lon: 123.089,
       lat: 30.024,
-      height: 220,
-      headingDeg: 215,
-      pitchDeg: -5,
+      height: 210,
+      headingDeg: 218,
+      pitchDeg: -4,
       waterCenter: eastChinaSea.centerPosition,
     },
     {
-      id: 'ecs-mid',
-      label: '中空海域 (3km)',
-      lon: 123.10,
-      lat: 30.10,
-      height: 3000,
-      headingDeg: 210,
-      pitchDeg: -22,
+      id: 'ecs-drone-closeup',
+      label: '无人机特写 (210m)',
+      lon: 123.0797,
+      lat: 30.0151,
+      height: 210,
+      headingDeg: 218,
+      pitchDeg: 0,
       waterCenter: eastChinaSea.centerPosition,
     },
     {
@@ -190,6 +216,7 @@ function initApp(): void {
       presets,
       snowWeather.controller,
       {
+        droneSwarm,
         fireworks: [ecsFireworkLeft, ecsFireworkRight, taihuFirework],
         initialNightMode: true,
         onToggleNightMode: applyNightAtmosphere,
@@ -197,7 +224,7 @@ function initApp(): void {
     );
   }
 
-  // 初始定位至海上烟花夜景视角
+  // 初始定位至海上蜂群+烟花视角
   flyToCameraPreset(viewer, presets[0], 0);
 }
 
